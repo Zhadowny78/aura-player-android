@@ -32,6 +32,10 @@ build_targets = ["aarch64-linux-android"]
 [package.metadata.android.application]
 label = "Aura Player"
 
+[package.metadata.android.signing.release]
+path = "aura_release.keystore"
+keystore_password = "auraplayer2026"
+
 [[package.metadata.android.uses_permission]]
 name = "android.permission.READ_MEDIA_AUDIO"
 
