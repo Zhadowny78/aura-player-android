@@ -8,8 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Color32, ColorImage, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect,
-    RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
+    self, Align, Color32, ColorImage, Direction, FontId, Frame, Layout, Margin, Pos2, Rect,
+    RichText, Rounding, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 use lofty::prelude::*;
 use lofty::probe::Probe;
@@ -706,7 +706,7 @@ impl AudioEngine {
             sample_rate: target_sample_rate as f32,
         };
 
-        let oboe_stream = AudioStreamBuilder::default()
+        let mut oboe_stream = AudioStreamBuilder::default()
             .set_performance_mode(PerformanceMode::LowLatency)
             .set_sharing_mode(SharingMode::Shared)
             .set_format::<f32>()
@@ -716,7 +716,7 @@ impl AudioEngine {
             .open_stream()
             .ok();
 
-        if let Some(ref stream) = oboe_stream {
+        if let Some(ref mut stream) = oboe_stream {
             let _ = stream.request_start();
         }
 
@@ -1020,7 +1020,6 @@ pub struct AuraMusicApp {
     selected_eq_band: usize,
     status_toast: Option<String>,
     cover_textures: HashMap<usize, TextureHandle>,
-    // Estado del explorador de carpetas integrado en Android
     folder_picker_open: bool,
     browser_current_dir: PathBuf,
     custom_path_input: String,
@@ -1146,7 +1145,7 @@ impl AuraMusicApp {
         Frame::none()
             .fill(Color32::from_rgb(22, 22, 28))
             .stroke(Stroke::new(1.5, Color32::from_rgb(138, 75, 255)))
-            .corner_radius(CornerRadius::same(16))
+            .rounding(Rounding::same(16.0))
             .inner_margin(Margin::same(14.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1174,7 +1173,6 @@ impl AuraMusicApp {
                 );
                 ui.add_space(6.0);
 
-                // Accesos directos rápidos en Android
                 ui.horizontal(|ui| {
                     for (label, path_str) in [
                         ("Almacenamiento", "/storage/emulated/0"),
@@ -1193,7 +1191,6 @@ impl AuraMusicApp {
 
                 ui.add_space(6.0);
 
-                // Campo editable por si quieres pegar ruta directa (ej. tarjeta SD)
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.custom_path_input)
@@ -1209,7 +1206,6 @@ impl AuraMusicApp {
 
                 ui.add_space(8.0);
 
-                // Botón principal para confirmar la carpeta actual
                 if ui
                     .add(
                         egui::Button::new(
@@ -1219,8 +1215,8 @@ impl AuraMusicApp {
                                 .color(Color32::WHITE),
                         )
                         .fill(Color32::from_rgb(45, 136, 255))
-                        .corner_radius(CornerRadius::same(10))
-                        .min_height(36.0),
+                        .rounding(Rounding::same(10.0))
+                        .min_size(Vec2::new(0.0, 36.0)),
                     )
                     .clicked()
                 {
@@ -1232,12 +1228,12 @@ impl AuraMusicApp {
                 ui.add_space(8.0);
                 ui.separator();
 
-                // Lista de subcarpetas
                 ScrollArea::vertical()
                     .id_salt("folder_browser_list")
                     .max_height(220.0)
                     .show(ui, |ui| {
-                        if let Some(parent) = self.browser_current_dir.parent().map(Path::to_path_buf)
+                        if let Some(parent) =
+                            self.browser_current_dir.parent().map(Path::to_path_buf)
                         {
                             if ui
                                 .selectable_label(false, "⬆ .. (Subir un nivel)")
@@ -1369,7 +1365,7 @@ impl eframe::App for AuraMusicApp {
 
                 Frame::none()
                     .fill(Color32::from_rgb(24, 24, 27))
-                    .corner_radius(CornerRadius::same(26))
+                    .rounding(Rounding::same(26.0))
                     .inner_margin(Margin::symmetric(8.0, 6.0))
                     .show(ui, |ui| {
                         ui.columns(4, |cols| {
@@ -1423,7 +1419,7 @@ impl eframe::App for AuraMusicApp {
                 if let Some(ref msg) = self.status_toast.clone() {
                     Frame::none()
                         .fill(Color32::from_rgb(32, 22, 52))
-                        .corner_radius(CornerRadius::same(12))
+                        .rounding(Rounding::same(12.0))
                         .inner_margin(Margin::same(10.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1455,7 +1451,7 @@ impl AuraMusicApp {
         Frame::none()
             .fill(Color32::from_rgb(26, 20, 42))
             .stroke(Stroke::new(1.0, Color32::from_rgb(138, 75, 255)))
-            .corner_radius(CornerRadius::same(16))
+            .rounding(Rounding::same(16.0))
             .inner_margin(Margin::same(16.0))
             .show(ui, |ui| {
                 ui.label(
@@ -1482,8 +1478,8 @@ impl AuraMusicApp {
                                 .color(Color32::WHITE),
                         )
                         .fill(Color32::from_rgb(138, 75, 255))
-                        .corner_radius(CornerRadius::same(12))
-                        .min_height(40.0),
+                        .rounding(Rounding::same(12.0))
+                        .min_size(Vec2::new(0.0, 40.0)),
                     )
                     .clicked()
                 {
@@ -1499,7 +1495,7 @@ impl AuraMusicApp {
                 ui.horizontal(|ui| {
                     Frame::none()
                         .fill(Color32::from_rgb(45, 45, 50))
-                        .corner_radius(CornerRadius::same(18))
+                        .rounding(Rounding::same(18.0))
                         .inner_margin(Margin::symmetric(11.0, 6.0))
                         .show(ui, |ui| {
                             ui.label(RichText::new("G").strong().color(Color32::WHITE));
@@ -1520,7 +1516,7 @@ impl AuraMusicApp {
                                         .color(Color32::WHITE),
                                 )
                                 .fill(Color32::from_rgb(30, 30, 36))
-                                .corner_radius(CornerRadius::same(14)),
+                                .rounding(Rounding::same(14.0)),
                             )
                             .clicked()
                         {
@@ -1536,7 +1532,7 @@ impl AuraMusicApp {
                         let (rect, resp) =
                             ui.allocate_exact_size(Vec2::new(76.0, 76.0), Sense::click());
                         ui.painter()
-                            .rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(28, 28, 32));
+                            .rect_filled(rect, Rounding::same(12.0), Color32::from_rgb(28, 28, 32));
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -1571,7 +1567,7 @@ impl AuraMusicApp {
                                     let [r, g, b] = track.accent_color;
                                     ui.painter().rect_filled(
                                         rect,
-                                        CornerRadius::same(12),
+                                        Rounding::same(12.0),
                                         Color32::from_rgb(
                                             r.saturating_add(30),
                                             g.saturating_add(30),
@@ -1604,7 +1600,7 @@ impl AuraMusicApp {
                             ui.allocate_exact_size(Vec2::new(76.0, 76.0), Sense::click());
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(12),
+                            Rounding::same(12.0),
                             Color32::from_rgb(76, 24, 130),
                         );
                         ui.painter().text(
@@ -1690,7 +1686,7 @@ impl AuraMusicApp {
                                             let [r, g, b] = track.accent_color;
                                             ui.painter().rect_filled(
                                                 rect,
-                                                CornerRadius::same(14),
+                                                Rounding::same(14.0),
                                                 Color32::from_rgb(
                                                     r.saturating_add(35),
                                                     g.saturating_add(35),
@@ -1740,7 +1736,7 @@ impl AuraMusicApp {
                             for (artist, track_ids, color) in mixes {
                                 Frame::none()
                                     .fill(Color32::from_rgb(24, 24, 28))
-                                    .corner_radius(CornerRadius::same(16))
+                                    .rounding(Rounding::same(16.0))
                                     .inner_margin(Margin::same(12.0))
                                     .show(ui, |ui| {
                                         ui.set_width(136.0);
@@ -1825,7 +1821,7 @@ impl AuraMusicApp {
                 ui.horizontal(|ui| {
                     Frame::none()
                         .fill(Color32::from_rgb(24, 24, 28))
-                        .corner_radius(CornerRadius::same(14))
+                        .rounding(Rounding::same(14.0))
                         .inner_margin(Margin::same(12.0))
                         .show(ui, |ui| {
                             ui.set_width(145.0);
@@ -1843,7 +1839,7 @@ impl AuraMusicApp {
 
                     Frame::none()
                         .fill(Color32::from_rgb(24, 24, 28))
-                        .corner_radius(CornerRadius::same(14))
+                        .rounding(Rounding::same(14.0))
                         .inner_margin(Margin::same(12.0))
                         .show(ui, |ui| {
                             ui.set_width(145.0);
@@ -1928,7 +1924,7 @@ impl AuraMusicApp {
 
                     Frame::none()
                         .fill(row_bg)
-                        .corner_radius(CornerRadius::same(12))
+                        .rounding(Rounding::same(12.0))
                         .inner_margin(Margin::symmetric(10.0, 8.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1945,7 +1941,7 @@ impl AuraMusicApp {
                                 } else {
                                     ui.painter().rect_filled(
                                         art_rect,
-                                        CornerRadius::same(8),
+                                        Rounding::same(8.0),
                                         Color32::from_rgb(
                                             r.saturating_add(30),
                                             g.saturating_add(30),
@@ -1984,7 +1980,7 @@ impl AuraMusicApp {
                                         );
                                         Frame::none()
                                             .fill(Color32::from_rgb(36, 36, 42))
-                                            .corner_radius(CornerRadius::same(4))
+                                            .rounding(Rounding::same(4.0))
                                             .inner_margin(Margin::symmetric(5.0, 1.0))
                                             .show(ui, |ui| {
                                                 ui.label(
@@ -2066,7 +2062,7 @@ impl AuraMusicApp {
         let (graph_rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 165.0), Sense::hover());
         let painter = ui.painter_at(graph_rect);
-        painter.rect_filled(graph_rect, CornerRadius::same(14), Color32::from_rgb(18, 18, 24));
+        painter.rect_filled(graph_rect, Rounding::same(14.0), Color32::from_rgb(18, 18, 24));
 
         let zero_y = graph_rect.center().y;
         painter.line_segment(
@@ -2131,7 +2127,7 @@ impl AuraMusicApp {
         let b = &mut eq.bands[self.selected_eq_band];
         Frame::none()
             .fill(Color32::from_rgb(24, 24, 30))
-            .corner_radius(CornerRadius::same(14))
+            .rounding(Rounding::same(14.0))
             .inner_margin(Margin::same(14.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2211,7 +2207,7 @@ impl AuraMusicApp {
 
         let frame_resp = Frame::none()
             .fill(Color32::from_rgb(34, 34, 38))
-            .corner_radius(CornerRadius::same(16))
+            .rounding(Rounding::same(16.0))
             .inner_margin(Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2227,7 +2223,7 @@ impl AuraMusicApp {
                     } else {
                         ui.painter().rect_filled(
                             art_rect,
-                            CornerRadius::same(8),
+                            Rounding::same(8.0),
                             Color32::from_rgb(
                                 r.saturating_add(40),
                                 g.saturating_add(40),
@@ -2359,7 +2355,7 @@ impl AuraMusicApp {
                     } else {
                         ui.painter().rect_filled(
                             art_rect,
-                            CornerRadius::same(18),
+                            Rounding::same(18.0),
                             Color32::from_rgb(
                                 r.saturating_add(42),
                                 g.saturating_add(42),
@@ -2433,11 +2429,11 @@ impl AuraMusicApp {
                     );
 
                     ui.with_layout(
-                        Layout::centered_and_justified(Layout::left_to_right(Align::Center)),
+                        Layout::centered_and_justified(Direction::LeftToRight),
                         |ui| {
                             Frame::none()
                                 .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 28))
-                                .corner_radius(CornerRadius::same(8))
+                                .rounding(Rounding::same(8.0))
                                 .inner_margin(Margin::symmetric(8.0, 2.0))
                                 .show(ui, |ui| {
                                     ui.label(
@@ -2563,7 +2559,7 @@ impl AuraMusicApp {
                     ui.add_space(12.0);
                     Frame::none()
                         .fill(Color32::from_rgba_unmultiplied(0, 0, 0, 140))
-                        .corner_radius(CornerRadius::same(14))
+                        .rounding(Rounding::same(14.0))
                         .inner_margin(Margin::same(12.0))
                         .show(ui, |ui| {
                             ui.label(
@@ -2609,13 +2605,17 @@ impl AuraMusicApp {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-fn android_main(app: eframe::winit::platform::android::activity::AndroidApp) {
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
     android_logger::init_once(
         android_logger::Config::default().with_max_level(log::LevelFilter::Info),
     );
 
     let mut options = eframe::NativeOptions::default();
-    options.android_app = Some(app);
+    options.event_loop_builder = Some(Box::new(move |builder| {
+        builder.with_android_app(app);
+    }));
 
     let _ = eframe::run_native(
         "Aura Player",
