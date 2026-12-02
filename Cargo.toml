@@ -18,7 +18,6 @@ walkdir = "2.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 ndk-context = "0.1"
-jni = "0.21"
 log = "0.4"
 android_logger = "0.14"
 
@@ -31,6 +30,13 @@ build_targets = ["aarch64-linux-android"]
 
 [package.metadata.android.application]
 label = "Aura Player"
+
+[package.metadata.android.application.activity]
+name = "android.app.NativeActivity"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "aura_player_android"
 
 [package.metadata.android.signing.release]
 path = "aura_release.keystore"
