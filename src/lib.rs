@@ -1144,7 +1144,7 @@ impl AuraMusicApp {
     fn render_folder_browser_modal(&mut self, ui: &mut egui::Ui) {
         Frame::none()
             .fill(Color32::from_rgb(22, 22, 28))
-            .stroke(Stroke::new(1.5, Color32::from_rgb(138, 75, 255)))
+            .stroke(Stroke::new(1.5_f32, Color32::from_rgb(138, 75, 255)))
             .rounding(Rounding::same(16.0))
             .inner_margin(Margin::same(14.0))
             .show(ui, |ui| {
@@ -1450,7 +1450,7 @@ impl AuraMusicApp {
     fn render_folder_picker_card(&mut self, ui: &mut egui::Ui) {
         Frame::none()
             .fill(Color32::from_rgb(26, 20, 42))
-            .stroke(Stroke::new(1.0, Color32::from_rgb(138, 75, 255)))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(138, 75, 255)))
             .rounding(Rounding::same(16.0))
             .inner_margin(Margin::same(16.0))
             .show(ui, |ui| {
@@ -1489,6 +1489,7 @@ impl AuraMusicApp {
     }
 
     fn render_deezer_home_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx_clone = ui.ctx().clone();
         ScrollArea::vertical()
             .auto_shrink([false; 2])
             .show(ui, |ui| {
@@ -1552,7 +1553,7 @@ impl AuraMusicApp {
 
                     for slot in 1..=2 {
                         if let Some(track) = self.library.tracks.get(slot - 1).cloned() {
-                            let cover_tex = self.get_or_load_cover(ui.ctx(), track.id);
+                            let cover_tex = self.get_or_load_cover(&ctx_clone, track.id);
                             cols[slot].vertical(|ui| {
                                 let (rect, resp) =
                                     ui.allocate_exact_size(Vec2::new(76.0, 76.0), Sense::click());
@@ -1669,7 +1670,7 @@ impl AuraMusicApp {
                             let recent_ids = self.library.recently_played.clone();
                             for id in recent_ids {
                                 if let Some(track) = self.library.tracks.get(id).cloned() {
-                                    let cover_tex = self.get_or_load_cover(ui.ctx(), track.id);
+                                    let cover_tex = self.get_or_load_cover(&ctx_clone, track.id);
                                     ui.vertical(|ui| {
                                         let (rect, resp) = ui.allocate_exact_size(
                                             Vec2::new(96.0, 96.0),
@@ -2070,7 +2071,7 @@ impl AuraMusicApp {
                 Pos2::new(graph_rect.left() + 8.0, zero_y),
                 Pos2::new(graph_rect.right() - 8.0, zero_y),
             ],
-            Stroke::new(1.0, Color32::from_rgb(55, 55, 65)),
+            Stroke::new(1.0_f32, Color32::from_rgb(55, 55, 65)),
         );
 
         let steps = 110;
@@ -2085,7 +2086,7 @@ impl AuraMusicApp {
         }
         painter.add(egui::Shape::line(
             points,
-            Stroke::new(2.5, Color32::from_rgb(165, 95, 255)),
+            Stroke::new(2.5_f32, Color32::from_rgb(165, 95, 255)),
         ));
 
         for (idx, band) in eq.bands.iter().enumerate() {
