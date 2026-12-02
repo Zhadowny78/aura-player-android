@@ -29,54 +29,6 @@ use symphonia::core::probe::Hint;
 use walkdir::WalkDir;
 
 // ============================================================================
-// 0. SOLICITUD NATIVA DE PERMISOS DE AUDIO EN ANDROID (JNI)
-// ============================================================================
-
-#[cfg(target_os = "android")]
-fn request_android_audio_permissions() {
-    use jni::objects::{JObject, JValue};
-    use jni::JavaVM;
-
-    let ctx = ndk_context::android_context();
-    let vm_ptr = ctx.vm();
-    let activity_ptr = ctx.context();
-    if vm_ptr.is_null() || activity_ptr.is_null() {
-        return;
-    }
-
-    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr.cast()) }) else {
-        return;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return;
-    };
-
-    let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
-    let Ok(string_class) = env.find_class("java/lang/String") else {
-        return;
-    };
-    let Ok(perm_media) = env.new_string("android.permission.READ_MEDIA_AUDIO") else {
-        return;
-    };
-    let Ok(perm_storage) = env.new_string("android.permission.READ_EXTERNAL_STORAGE") else {
-        return;
-    };
-
-    if let Ok(perm_array) = env.new_object_array(2, string_class, &perm_media) {
-        let _ = env.set_object_array_element(&perm_array, 1, &perm_storage);
-        let _ = env.call_method(
-            &activity,
-            "requestPermissions",
-            "([Ljava/lang/String;I)V",
-            &[JValue::Object(&perm_array), JValue::Int(1001)],
-        );
-    }
-}
-
-#[cfg(not(target_os = "android"))]
-fn request_android_audio_permissions() {}
-
-// ============================================================================
 // 1. MODELOS DE DATOS E INDEXACIÓN DE BIBLIOTECA
 // ============================================================================
 
@@ -600,7 +552,6 @@ impl AudioRingBuffer {
 enum DecoderCommand {
     PlayFile(PathBuf),
     Seek(f32),
-    Stop,
 }
 
 pub struct AudioEngine {
@@ -608,8 +559,9 @@ pub struct AudioEngine {
     pub position_ms: Arc<AtomicU64>,
     pub duration_ms: Arc<AtomicU64>,
     pub eq_params: Arc<Mutex<ParametricEq>>,
+    ring_buffer: Arc<Mutex<AudioRingBuffer>>,
     cmd_tx: std::sync::mpsc::Sender<DecoderCommand>,
-    _oboe_stream: Option<AudioStreamAsync<Output, OboeCallback>>,
+    oboe_stream: Option<AudioStreamAsync<Output, OboeCallback>>,
 }
 
 struct OboeCallback {
@@ -692,33 +644,7 @@ impl AudioEngine {
         let ring_buffer = Arc::new(Mutex::new(AudioRingBuffer::new(48000 * 4)));
 
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<DecoderCommand>();
-
-        let target_sample_rate = 48000;
-        DefaultStreamValues::set_sample_rate(target_sample_rate);
-        DefaultStreamValues::set_frames_per_burst(256);
-
-        let callback = OboeCallback {
-            ring_buffer: Arc::clone(&ring_buffer),
-            is_playing: Arc::clone(&is_playing),
-            eq_params: Arc::clone(&eq_params),
-            left_states: [BiquadState::default(); 10],
-            right_states: [BiquadState::default(); 10],
-            sample_rate: target_sample_rate as f32,
-        };
-
-        let mut oboe_stream = AudioStreamBuilder::default()
-            .set_performance_mode(PerformanceMode::LowLatency)
-            .set_sharing_mode(SharingMode::Shared)
-            .set_format::<f32>()
-            .set_channel_count::<Stereo>()
-            .set_sample_rate(target_sample_rate)
-            .set_callback(callback)
-            .open_stream()
-            .ok();
-
-        if let Some(ref mut stream) = oboe_stream {
-            let _ = stream.request_start();
-        }
+        let target_sample_rate: u32 = 48000;
 
         let rb_decoder = Arc::clone(&ring_buffer);
         let playing_decoder = Arc::clone(&is_playing);
@@ -743,10 +669,6 @@ impl AudioEngine {
                         }
                         DecoderCommand::Seek(frac) => {
                             seek_fraction = Some(frac.clamp(0.0, 0.99));
-                        }
-                        DecoderCommand::Stop => {
-                            playing_decoder.store(false, Ordering::Relaxed);
-                            current_path = None;
                         }
                     }
                 }
@@ -820,12 +742,6 @@ impl AudioEngine {
                             DecoderCommand::Seek(frac) => {
                                 seek_fraction = Some(frac);
                             }
-                            DecoderCommand::Stop => {
-                                playing_decoder.store(false, Ordering::Relaxed);
-                                current_path = None;
-                                restart_loop = true;
-                                break;
-                            }
                         }
                     }
 
@@ -887,7 +803,7 @@ impl AudioEngine {
                         }
 
                         let interleaved =
-                            convert_to_stereo_f32(&decoded, src_rate, target_sample_rate as u32);
+                            convert_to_stereo_f32(&decoded, src_rate, target_sample_rate);
                         if let Ok(mut rb) = rb_decoder.lock() {
                             rb.push_samples(&interleaved);
                         }
@@ -905,16 +821,52 @@ impl AudioEngine {
             position_ms,
             duration_ms,
             eq_params,
+            ring_buffer,
             cmd_tx,
-            _oboe_stream: oboe_stream,
+            oboe_stream: None,
         }
     }
 
-    pub fn play_track(&self, track: &Track) {
+    fn ensure_stream_started(&mut self) {
+        if self.oboe_stream.is_some() {
+            return;
+        }
+        let target_sample_rate = 48000;
+        DefaultStreamValues::set_sample_rate(target_sample_rate);
+        DefaultStreamValues::set_frames_per_burst(256);
+
+        let callback = OboeCallback {
+            ring_buffer: Arc::clone(&self.ring_buffer),
+            is_playing: Arc::clone(&self.is_playing),
+            eq_params: Arc::clone(&self.eq_params),
+            left_states: [BiquadState::default(); 10],
+            right_states: [BiquadState::default(); 10],
+            sample_rate: target_sample_rate as f32,
+        };
+
+        let mut stream = AudioStreamBuilder::default()
+            .set_performance_mode(PerformanceMode::LowLatency)
+            .set_sharing_mode(SharingMode::Shared)
+            .set_format::<f32>()
+            .set_channel_count::<Stereo>()
+            .set_sample_rate(target_sample_rate)
+            .set_callback(callback)
+            .open_stream()
+            .ok();
+
+        if let Some(ref mut s) = stream {
+            let _ = s.request_start();
+        }
+        self.oboe_stream = stream;
+    }
+
+    pub fn play_track(&mut self, track: &Track) {
+        self.ensure_stream_started();
         let _ = self.cmd_tx.send(DecoderCommand::PlayFile(track.path.clone()));
     }
 
-    pub fn toggle_play_pause(&self) {
+    pub fn toggle_play_pause(&mut self) {
+        self.ensure_stream_started();
         let current = self.is_playing.load(Ordering::Relaxed);
         self.is_playing.store(!current, Ordering::Relaxed);
     }
@@ -1027,7 +979,6 @@ pub struct AuraMusicApp {
 
 impl AuraMusicApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        request_android_audio_permissions();
         let mut library = Self::load_saved_library().unwrap_or_default();
 
         if let Some(ref folder) = library.indexed_folder.clone() {
@@ -1099,9 +1050,7 @@ impl AuraMusicApp {
     }
 
     fn storage_path() -> PathBuf {
-        let base = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("/data/data/com.aura.player/files"));
+        let base = PathBuf::from("/data/data/com.aura.player/files");
         let _ = std::fs::create_dir_all(&base);
         base.join("aura_library_cache.json")
     }
@@ -1118,7 +1067,6 @@ impl AuraMusicApp {
     }
 
     fn prompt_folder_selection(&mut self) {
-        request_android_audio_permissions();
         self.folder_picker_open = true;
     }
 
@@ -1134,11 +1082,15 @@ impl AuraMusicApp {
         }
         self.save_library();
         self.folder_picker_open = false;
-        self.status_toast = Some(format!(
-            "Indexadas {} canciones desde {:?}",
-            count,
-            folder.file_name().unwrap_or_default()
-        ));
+        self.status_toast = Some(if count == 0 {
+            "0 canciones encontradas. Si Android bloqueó lectura, activa el permiso 'Música y audio' en Ajustes -> Apps -> Aura Player.".to_string()
+        } else {
+            format!(
+                "Indexadas {} canciones desde {:?}",
+                count,
+                folder.file_name().unwrap_or_default()
+            )
+        });
     }
 
     fn render_folder_browser_modal(&mut self, ui: &mut egui::Ui) {
@@ -1255,7 +1207,7 @@ impl AuraMusicApp {
 
                         if subdirs.is_empty() {
                             ui.label(
-                                RichText::new("No hay subcarpetas visibles aquí (pulsa el botón azul de arriba si tus canciones están dentro).")
+                                RichText::new("No hay subcarpetas visibles aquí (pulsa el botón azul de arriba o activa el permiso de Música y Audio en Ajustes de Android).")
                                     .size(11.5)
                                     .color(Color32::GRAY),
                             );
@@ -1463,9 +1415,9 @@ impl AuraMusicApp {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Selecciona la carpeta en tu Android donde guardas tus archivos FLAC, M4A, MP3 o WAV. La app indexará toda tu colección al instante.",
+                        "Selecciona la carpeta en tu Android donde guardas tus archivos FLAC, M4A, MP3 o WAV. Nota: Si es la primera vez, activa 'Música y audio' en Ajustes -> Apps -> Aura Player -> Permisos.",
                     )
-                    .size(13.0)
+                    .size(12.5)
                     .color(Color32::from_rgb(190, 190, 200)),
                 );
                 ui.add_space(12.0);
@@ -2609,11 +2561,20 @@ impl AuraMusicApp {
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
 
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("Aura Player Panic: {}\n", info);
+        log::error!("{}", msg);
+        let _ = std::fs::write("/data/data/com.aura.player/files/aura_panic.log", msg);
+    }));
+
     android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
+        android_logger::Config::default()
+            .with_max_level(log::LevelFilter::Info)
+            .with_tag("AuraPlayer"),
     );
 
     let mut options = eframe::NativeOptions::default();
+    options.renderer = eframe::Renderer::Glow;
     options.event_loop_builder = Some(Box::new(move |builder| {
         builder.with_android_app(app);
     }));
