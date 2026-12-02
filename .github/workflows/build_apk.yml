@@ -32,6 +32,10 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> $GITHUB_ENV
 
+      - name: Generar Keystore para firmar APK
+        run: |
+          keytool -genkey -v -keystore aura_release.keystore -alias aurakey -keyalg RSA -keysize 2048 -validity 10000 -storepass auraplayer2026 -keypass auraplayer2026 -dname "CN=AuraPlayer, OU=Personal, O=Aura, L=Mexico, S=Tlaxcala, C=MX"
+
       - name: Instalar cargo-apk
         run: cargo install cargo-apk
 
