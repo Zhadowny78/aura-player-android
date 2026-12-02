@@ -2558,30 +2558,42 @@ impl AuraMusicApp {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-fn android_main(app: winit::platform::android::activity::AndroidApp) {
+pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
 
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("Aura Player Panic: {}\n", info);
         log::error!("{}", msg);
-        let _ = std::fs::write("/data/data/com.aura.player/files/aura_panic.log", msg);
+        let _ = std::fs::write("/storage/emulated/0/Download/aura_panic.txt", &msg);
+        let _ = std::fs::write("/data/data/com.aura.player/files/aura_panic.log", &msg);
     }));
 
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Info)
+            .with_max_level(log::LevelFilter::Debug)
             .with_tag("AuraPlayer"),
     );
 
+    log::info!("Iniciando Aura Player android_main...");
+
     let mut options = eframe::NativeOptions::default();
     options.renderer = eframe::Renderer::Glow;
+    options.multisampling = 0;
+    options.depth_buffer = 0;
+    options.stencil_buffer = 0;
     options.event_loop_builder = Some(Box::new(move |builder| {
         builder.with_android_app(app);
     }));
 
-    let _ = eframe::run_native(
+    let result = eframe::run_native(
         "Aura Player",
         options,
         Box::new(|cc| Ok(Box::new(AuraMusicApp::new(cc)))),
     );
+
+    if let Err(err) = result {
+        let msg = format!("Aura Player eframe::run_native error: {:?}\n", err);
+        log::error!("{}", msg);
+        let _ = std::fs::write("/storage/emulated/0/Download/aura_error.txt", &msg);
+    }
 }
