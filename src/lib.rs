@@ -29,6 +29,54 @@ use symphonia::core::probe::Hint;
 use walkdir::WalkDir;
 
 // ============================================================================
+// 0. SOLICITUD NATIVA DE PERMISOS DE AUDIO EN ANDROID (JNI)
+// ============================================================================
+
+#[cfg(target_os = "android")]
+fn request_android_audio_permissions() {
+    use jni::objects::{JObject, JValue};
+    use jni::JavaVM;
+
+    let ctx = ndk_context::android_context();
+    let vm_ptr = ctx.vm();
+    let activity_ptr = ctx.context();
+    if vm_ptr.is_null() || activity_ptr.is_null() {
+        return;
+    }
+
+    let Ok(vm) = (unsafe { JavaVM::from_raw(vm_ptr.cast()) }) else {
+        return;
+    };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return;
+    };
+
+    let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
+    let Ok(string_class) = env.find_class("java/lang/String") else {
+        return;
+    };
+    let Ok(perm_media) = env.new_string("android.permission.READ_MEDIA_AUDIO") else {
+        return;
+    };
+    let Ok(perm_storage) = env.new_string("android.permission.READ_EXTERNAL_STORAGE") else {
+        return;
+    };
+
+    if let Ok(perm_array) = env.new_object_array(2, string_class, &perm_media) {
+        let _ = env.set_object_array_element(&perm_array, 1, &perm_storage);
+        let _ = env.call_method(
+            &activity,
+            "requestPermissions",
+            "([Ljava/lang/String;I)V",
+            &[JValue::Object(&perm_array), JValue::Int(1001)],
+        );
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn request_android_audio_permissions() {}
+
+// ============================================================================
 // 1. MODELOS DE DATOS E INDEXACIÓN DE BIBLIOTECA
 // ============================================================================
 
@@ -972,10 +1020,15 @@ pub struct AuraMusicApp {
     selected_eq_band: usize,
     status_toast: Option<String>,
     cover_textures: HashMap<usize, TextureHandle>,
+    // Estado del explorador de carpetas integrado en Android
+    folder_picker_open: bool,
+    browser_current_dir: PathBuf,
+    custom_path_input: String,
 }
 
 impl AuraMusicApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        request_android_audio_permissions();
         let mut library = Self::load_saved_library().unwrap_or_default();
 
         if let Some(ref folder) = library.indexed_folder.clone() {
@@ -1003,6 +1056,12 @@ impl AuraMusicApp {
             None
         };
 
+        let start_dir = if Path::new("/storage/emulated/0").exists() {
+            PathBuf::from("/storage/emulated/0")
+        } else {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
+        };
+
         Self {
             library,
             audio: AudioEngine::new(),
@@ -1015,6 +1074,9 @@ impl AuraMusicApp {
             selected_eq_band: 0,
             status_toast: None,
             cover_textures: HashMap::new(),
+            folder_picker_open: false,
+            custom_path_input: start_dir.to_string_lossy().to_string(),
+            browser_current_dir: start_dir,
         }
     }
 
@@ -1057,40 +1119,167 @@ impl AuraMusicApp {
     }
 
     fn prompt_folder_selection(&mut self) {
-        if let Some(folder) = rfd::FileDialog::new()
-            .set_title("Selecciona tu carpeta de música")
-            .pick_folder()
-        {
-            let tracks = index_music_folder(&folder);
-            let count = tracks.len();
-            self.cover_textures.clear();
-            self.library.indexed_folder = Some(folder.clone());
-            self.library.tracks = tracks;
-            self.library.recently_played = (0..count.min(6)).collect();
-            if count > 0 {
-                self.current_track_idx = Some(0);
-            }
-            self.save_library();
-            self.status_toast = Some(format!(
-                "Indexadas {} canciones desde {:?}",
-                count,
-                folder.file_name().unwrap_or_default()
-            ));
-        } else {
-            let default_android_music = PathBuf::from("/storage/emulated/0/Music");
-            if default_android_music.exists() {
-                let tracks = index_music_folder(&default_android_music);
-                let count = tracks.len();
-                self.cover_textures.clear();
-                self.library.indexed_folder = Some(default_android_music);
-                self.library.tracks = tracks;
-                self.save_library();
-                self.status_toast = Some(format!(
-                    "Carpeta /Music indexada automáticamente ({} canciones)",
-                    count
-                ));
-            }
+        request_android_audio_permissions();
+        self.folder_picker_open = true;
+    }
+
+    fn apply_selected_folder(&mut self, folder: PathBuf) {
+        let tracks = index_music_folder(&folder);
+        let count = tracks.len();
+        self.cover_textures.clear();
+        self.library.indexed_folder = Some(folder.clone());
+        self.library.tracks = tracks;
+        self.library.recently_played = (0..count.min(6)).collect();
+        if count > 0 {
+            self.current_track_idx = Some(0);
         }
+        self.save_library();
+        self.folder_picker_open = false;
+        self.status_toast = Some(format!(
+            "Indexadas {} canciones desde {:?}",
+            count,
+            folder.file_name().unwrap_or_default()
+        ));
+    }
+
+    fn render_folder_browser_modal(&mut self, ui: &mut egui::Ui) {
+        Frame::none()
+            .fill(Color32::from_rgb(22, 22, 28))
+            .stroke(Stroke::new(1.5, Color32::from_rgb(138, 75, 255)))
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::same(14.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("📁 Seleccionar Carpeta de Música")
+                            .size(17.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("✕ Cerrar").clicked() {
+                            self.folder_picker_open = false;
+                        }
+                    });
+                });
+
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Ruta actual: {}",
+                        self.browser_current_dir.display()
+                    ))
+                    .size(12.0)
+                    .color(Color32::LIGHT_GRAY),
+                );
+                ui.add_space(6.0);
+
+                // Accesos directos rápidos en Android
+                ui.horizontal(|ui| {
+                    for (label, path_str) in [
+                        ("Almacenamiento", "/storage/emulated/0"),
+                        ("Music", "/storage/emulated/0/Music"),
+                        ("Download", "/storage/emulated/0/Download"),
+                    ] {
+                        if ui.small_button(label).clicked() {
+                            let p = PathBuf::from(path_str);
+                            if p.exists() {
+                                self.browser_current_dir = p.clone();
+                                self.custom_path_input = p.to_string_lossy().to_string();
+                            }
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+
+                // Campo editable por si quieres pegar ruta directa (ej. tarjeta SD)
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.custom_path_input)
+                            .desired_width(ui.available_width() - 60.0),
+                    );
+                    if ui.button("Ir").clicked() {
+                        let p = PathBuf::from(self.custom_path_input.trim());
+                        if p.is_dir() {
+                            self.browser_current_dir = p;
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+
+                // Botón principal para confirmar la carpeta actual
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("  ✓ Usar e Indexar esta Carpeta  ")
+                                .size(14.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(45, 136, 255))
+                        .corner_radius(CornerRadius::same(10))
+                        .min_height(36.0),
+                    )
+                    .clicked()
+                {
+                    let chosen = self.browser_current_dir.clone();
+                    self.apply_selected_folder(chosen);
+                    return;
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+
+                // Lista de subcarpetas
+                ScrollArea::vertical()
+                    .id_salt("folder_browser_list")
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        if let Some(parent) = self.browser_current_dir.parent().map(Path::to_path_buf)
+                        {
+                            if ui
+                                .selectable_label(false, "⬆ .. (Subir un nivel)")
+                                .clicked()
+                            {
+                                self.browser_current_dir = parent.clone();
+                                self.custom_path_input = parent.to_string_lossy().to_string();
+                            }
+                        }
+
+                        let mut subdirs: Vec<PathBuf> = std::fs::read_dir(&self.browser_current_dir)
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .map(|e| e.path())
+                            .filter(|p| p.is_dir())
+                            .collect();
+                        subdirs.sort();
+
+                        if subdirs.is_empty() {
+                            ui.label(
+                                RichText::new("No hay subcarpetas visibles aquí (pulsa el botón azul de arriba si tus canciones están dentro).")
+                                    .size(11.5)
+                                    .color(Color32::GRAY),
+                            );
+                        }
+
+                        for dir in subdirs {
+                            let name = dir
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("Carpeta");
+                            if ui
+                                .selectable_label(false, format!("📁 {}", name))
+                                .clicked()
+                            {
+                                self.browser_current_dir = dir.clone();
+                                self.custom_path_input = dir.to_string_lossy().to_string();
+                            }
+                        }
+                    });
+            });
     }
 
     fn play_index(&mut self, idx: usize) {
@@ -1223,7 +1412,10 @@ impl eframe::App for AuraMusicApp {
                     .inner_margin(Margin::symmetric(14.0, 12.0)),
             )
             .show(ctx, |ui| {
-                if self.library.indexed_folder.is_none() || self.library.tracks.is_empty() {
+                if self.folder_picker_open {
+                    self.render_folder_browser_modal(ui);
+                    ui.add_space(12.0);
+                } else if self.library.indexed_folder.is_none() || self.library.tracks.is_empty() {
                     self.render_folder_picker_card(ui);
                     ui.add_space(12.0);
                 }
